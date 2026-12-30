@@ -34,6 +34,7 @@ export function CommandPalette({
   onExport,
   onToggleSidebar,
   onTriggerReview,
+  onFocus, onAssistant, onInspector, onToggleTheme,
 }: {
   open: boolean;
   initialMode?: "commands" | "search";
@@ -47,6 +48,10 @@ export function CommandPalette({
   onExport: () => void;
   onToggleSidebar: () => void;
   onTriggerReview: () => void;
+  onFocus: () => void;
+  onAssistant: () => void;
+  onInspector: () => void;
+  onToggleTheme: () => void;
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -57,9 +62,11 @@ export function CommandPalette({
     nodeMatches: Array<{ nodeId: string; type: string; title: string; snippet: string }>;
     manuscriptMatches: Array<{ sectionId: string; heading: string; snippet: string }>;
   } | null>(null);
+  const [cursor, setCursor] = useState(0);
   const [searching, setSearching] = useState(false);
 
   useEffect(() => {
+    setCursor(0);
     setMode(initialMode);
   }, [initialMode, open]);
 
@@ -81,16 +88,24 @@ export function CommandPalette({
       setSearchResults(null);
       return;
     }
+    const controller = new AbortController();
+    setSearchResults(null);
     const timer = setTimeout(async () => {
       setSearching(true);
       try {
-        const res = await fetch(`/api/search?projectId=${encodeURIComponent(project.projectId)}&q=${encodeURIComponent(query.trim())}`);
+        const res = await fetch(`/api/search?projectId=${encodeURIComponent(project.projectId)}&q=${encodeURIComponent(query.trim())}`, { signal: controller.signal });
         if (res.ok) setSearchResults(await res.json());
+      } catch {
+        if (!controller.signal.aborted) setSearchResults(null);
       } finally {
-        setSearching(false);
+        if (!controller.signal.aborted) setSearching(false);
       }
     }, 180);
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+      setSearching(false);
+    };
   }, [open, mode, project, query]);
 
   const items = useMemo<PaletteItem[]>(() => {
@@ -104,6 +119,10 @@ export function CommandPalette({
       { id: "cmd:view:published", group: "Command", title: "View: Published & RO-Crate Archive", subtitle: "Export HTML, PDF, LaTeX templates & ZIP bundle", run: () => onSwitchView("published") },
       { id: "cmd:new-note", group: "Command", title: "File: Create New Lab Note", subtitle: "Create a Markdown + KaTeX note inside notes/", run: onCreateNewNote },
       { id: "cmd:toggle-sidebar", group: "Command", title: "Workbench: Toggle Left Explorer Sidebar", subtitle: "Ctrl+B", run: onToggleSidebar },
+      { id: "cmd:focus", group: "Command", title: "Toggle focus mode", subtitle: "Hide or restore the side panes", run: onFocus },
+      { id: "cmd:assistant", group: "Command", title: "Open research assistant", subtitle: "Continue the conversation", run: onAssistant },
+      { id: "cmd:inspector", group: "Command", title: "Open inspector", subtitle: "Inspect selected evidence and provenance", run: onInspector },
+      { id: "cmd:theme", group: "Command", title: "Toggle color theme", subtitle: "Switch between light and dark", run: onToggleTheme },
       { id: "cmd:review", group: "Command", title: "Review: Run Zero-Memory Review Panel", subtitle: "Evaluate latest hypothesis with 3 independent reviewers", run: onTriggerReview },
       { id: "cmd:export", group: "Command", title: "Export: Generate RO-Crate ZIP & Reports", subtitle: "Build HTML, PDF, LaTeX, BibTeX & RO-Crate archive", run: onExport },
     ];
@@ -131,12 +150,32 @@ export function CommandPalette({
     const q = query.trim().toLowerCase();
     if (!q) return all.slice(0, 18);
     return all.filter((item) => item.title.toLowerCase().includes(q) || item.subtitle.toLowerCase().includes(q)).slice(0, 24);
-  }, [files, project?.nodes, query, onSwitchView, onCreateNewNote, onToggleSidebar, onTriggerReview, onExport, onOpenFile, onSelectNode]);
+  }, [files, project?.nodes, query, onAssistant, onInspector, onFocus, onToggleTheme, onSwitchView, onCreateNewNote, onToggleSidebar, onTriggerReview, onExport, onOpenFile, onSelectNode]);
+
+  useEffect(() => {
+    setCursor(0);
+    if (open) inputRef.current?.focus();
+  }, [query, mode, open]);
+
+  function navigate(event: React.KeyboardEvent<HTMLInputElement>) {
+    if (event.nativeEvent.isComposing) return;
+    const rows = dialogRef.current?.querySelectorAll<HTMLButtonElement>(".ori-palette-row");
+    if (!rows?.length) return;
+    if (event.key === "Enter") {
+      event.preventDefault();
+      rows[cursor]?.click();
+    } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+      event.preventDefault();
+      const index = (cursor + rows.length + (event.key === "ArrowUp" ? -1 : 1)) % rows.length;
+      setCursor(index);
+      rows[index].scrollIntoView({ block: "nearest" });
+    }
+  }
 
   return (
     <dialog
       ref={dialogRef}
-      className="ori-dialog"
+      className="ori-dialog palette-dialog"
       aria-label="Research IDE Command Palette"
       onCancel={(e) => {
         e.preventDefault();
@@ -147,6 +186,8 @@ export function CommandPalette({
         <Search size={16} style={{ color: "var(--text-muted)" }} aria-hidden="true" />
         <input
           ref={inputRef}
+          onKeyDown={navigate}
+          aria-label="Search commands and workspace"
           className="ori-palette-input"
           placeholder={mode === "commands" ? "Jump to files, nodes, or IDE commands (Ctrl+K)..." : "Search full text inside all notes, PDFs, papers & manuscript..."}
           value={query}
@@ -173,7 +214,9 @@ export function CommandPalette({
         </div>
       </div>
 
-      <div className="ori-palette-body">
+      <div className="ori-palette-body" ref={body => {
+        body?.querySelectorAll(".ori-palette-row").forEach((row, i) => row.toggleAttribute("data-current", cursor === i));
+      }}>
         {mode === "commands" ? (
           items.length === 0 ? (
             <p style={{ fontSize: 13, color: "var(--text-muted)", padding: 12 }}>No matching commands, files, or research artifacts.</p>
@@ -267,6 +310,7 @@ export function CommandPalette({
           </div>
         )}
       </div>
+      <div className="palette-foot"><span>↑ ↓ Navigate</span><span>↵ Open</span><span>Esc Close</span></div>
     </dialog>
   );
 }

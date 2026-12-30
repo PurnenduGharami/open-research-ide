@@ -5,7 +5,7 @@ import {
   AlertTriangle,
   ChevronDown,
   ChevronRight,
-  File,
+  File, FileText, FileCode2, FileImage, Sheet,
   FilePlus2,
   Folder,
   FolderPlus,
@@ -30,6 +30,7 @@ export function WorkspaceSidebar({
   files,
   activeFilePath,
   tab,
+  expandedPanel,
   onClose,
   onOpenFile,
   onCreateNote,
@@ -42,6 +43,7 @@ export function WorkspaceSidebar({
   files: WorkspaceFileEntry[];
   activeFilePath?: string;
   tab: SidebarTab;
+  expandedPanel: boolean;
   onClose: () => void;
   onOpenFile: (path: string) => void;
   onCreateNote: (path: string) => void;
@@ -52,11 +54,6 @@ export function WorkspaceSidebar({
 }) {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({
     notes: true,
-    papers: true,
-    data: true,
-    scripts: true,
-    figures: true,
-    drafts: true,
   });
   const [newName, setNewName] = useState("");
   const [creatingKind, setCreatingKind] = useState<"note" | "folder" | null>(null);
@@ -100,12 +97,12 @@ export function WorkspaceSidebar({
           <div key={entry.path}>
             <button
               type="button"
-              className="ori-tree-row"
+              className="ori-tree-row" aria-expanded={isOpen}
               style={{ paddingLeft: 8 + depth * 12 }}
               onClick={() => setExpanded((prev) => ({ ...prev, [entry.path]: !isOpen }))}
             >
               {isOpen ? <ChevronDown size={13} style={{ color: "var(--text-muted)" }} /> : <ChevronRight size={13} style={{ color: "var(--text-muted)" }} />}
-              <Folder size={13} style={{ color: count > 0 ? "var(--accent)" : "var(--text-muted)" }} />
+              <Folder size={15} className="folder-icon" />
               <span className="ori-tree-name">{entry.name}</span>
               {count > 0 ? <MonoMeta>{count}</MonoMeta> : null}
             </button>
@@ -114,15 +111,19 @@ export function WorkspaceSidebar({
         );
       }
       const selected = activeFilePath === entry.path;
+      const FileIcon = /\.md$/i.test(entry.name) ? FileText
+        : /\.(csv|tsv)$/i.test(entry.name) ? Sheet
+        : /\.(js|mjs|py|ts)$/i.test(entry.name) ? FileCode2
+        : /\.(svg|png|jpe?g)$/i.test(entry.name) ? FileImage : File;
       return (
         <div key={entry.path} className={`ori-tree-file-row${selected ? " ori-tree-file-row--active" : ""}`}>
           <button
             type="button"
-            className="ori-tree-row"
-            style={{ paddingLeft: 18 + depth * 12, flex: 1 }}
+            className="ori-tree-row" title={entry.path}
+            style={{ paddingLeft: 28 + depth * 12, flex: 1 }}
             onClick={() => onOpenFile(entry.path)}
           >
-            <File size={13} style={{ color: "var(--text-muted)" }} />
+            <FileIcon size={14} className="file-icon" />
             <span className="ori-tree-name">{entry.name}</span>
           </button>
           <button
@@ -140,9 +141,12 @@ export function WorkspaceSidebar({
   return (
     <aside className="ori-workbench-sidebar" aria-label={PANEL_TITLES[tab]}>
       <div className="ori-sidebar-head">
-        <span className="ori-sidebar-title">{PANEL_TITLES[tab]}</span>
+        <button className="ori-sidebar-title" onClick={onClose} aria-expanded={expandedPanel}>
+          {PANEL_TITLES[tab]}
+          {tab === "explorer" && (expandedPanel ? <ChevronDown size={13} /> : <ChevronRight size={13} />)}
+        </button>
         <div style={{ display: "flex", alignItems: "center", gap: 2 }}>
-          {tab === "explorer" ? (
+          {tab === "explorer" && expandedPanel ? (
             <>
               <button
                 type="button"
@@ -164,19 +168,13 @@ export function WorkspaceSidebar({
               </button>
             </>
           ) : null}
-          <button
-            type="button"
-            className="ori-rail-mini-btn"
-            aria-label="Collapse sidebar"
-            title="Collapse sidebar"
-            onClick={onClose}
-          >
-            <X size={14} />
-          </button>
+          {tab !== "explorer" && (
+            <button className="ori-rail-mini-btn" aria-label="Return to explorer" onClick={onClose}><X size={14} /></button>
+          )}
         </div>
       </div>
 
-      <div className="ori-sidebar-body">
+      <div className="ori-sidebar-body" hidden={!expandedPanel}>
         {tab === "explorer" ? (
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
             {creatingKind ? (
@@ -184,7 +182,7 @@ export function WorkspaceSidebar({
                 <input
                   className="ori-input"
                   style={{ padding: "5px 8px", fontSize: 12.5 }}
-                  placeholder={creatingKind === "folder" ? "folder/name" : "notes/observation.md"}
+                  autoFocus placeholder={creatingKind === "folder" ? "folder/name" : "notes/observation.md"}
                   value={newName}
                   onChange={(e) => setNewName(e.target.value)}
                   onKeyDown={(e) => {
@@ -205,7 +203,7 @@ export function WorkspaceSidebar({
             <input
               className="ori-input"
               style={{ padding: "6px 10px", fontSize: 12.5 }}
-              placeholder="Grep files, PDFs, papers..."
+              autoFocus placeholder="Search files, PDFs, papers…"
               value={searchQuery}
               onChange={(e) => void runSearch(e.target.value)}
             />

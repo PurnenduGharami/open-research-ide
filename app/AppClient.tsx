@@ -556,7 +556,7 @@ export default function AppClient({
         onExport={onExport}
         busy={busy}
         error={error}
-        graph={<KnowledgeGraph project={project} selectedNodeId={selectedNodeId} onSelectNode={handleSelectNode} />}
+        graph={(inspect) => <KnowledgeGraph project={project} selectedNodeId={selectedNodeId} onSelectNode={inspect} />}
         exportPanel={<ExportPanel project={project} onExport={onExport} busy={busy} error={error} />}
       />
       <div className="ori-visually-hidden" role="status" aria-live="polite">{announcement}</div>

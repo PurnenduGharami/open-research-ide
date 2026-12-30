@@ -31,6 +31,7 @@
     "@codemirror/lang-python": "^6.2.1",
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.44.2",
+    "@fontsource-variable/inter": "^6.0.1",
     "@types/katex": "^0.16.8",
     "@xyflow/react": "13.0.2",
     "codemirror": "^6.0.2",

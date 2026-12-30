@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
-import { AlertCircle, CheckCircle2, ExternalLink, LoaderCircle, Settings2, X } from "lucide-react";
+import { AlertCircle, CheckCircle2, ExternalLink, LoaderCircle, Settings, Settings2, X } from "lucide-react";
 import type { ProviderType, SetupStatus } from "../packages/contracts";
 import { StatusBadge } from "./ui";
 
@@ -143,8 +143,8 @@ export function SetupModal({
 
   return (
     <>
-      <button type="button" className="ori-btn ori-btn--ghost ori-btn--sm" onClick={open} aria-label="Check setup">
-        <Settings2 size={14} aria-hidden="true" />
+      <button type="button" className="ori-rail-mini-btn setup-trigger" onClick={open} aria-label="Check setup" title="Setup and model settings">
+        <Settings size={17} aria-hidden="true" />
         <span className="ori-hide-mobile">{openTriggerLabel}</span>
       </button>
 
@@ -153,7 +153,7 @@ export function SetupModal({
           <div>
             <h2 id={titleId}>Google Gemini &amp; Runtime Setup</h2>
             <p style={{ fontSize: 13, color: "var(--text-secondary)", marginTop: 2 }}>
-              Direct Standalone Runtime — zero external daemon required. Credentials stay server-side (`0600`).
+              Configure research models and server-side credentials.
             </p>
           </div>
           <button type="button" className="ori-icon-btn" onClick={close} aria-label="Close setup">

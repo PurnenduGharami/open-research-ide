@@ -65,7 +65,10 @@ function parseQuickCsvPreview(csv: string): { cols: string[]; rows: string[][] }
 export function FilesWorkspace({
   project,
   files,
-  requestedFilePath,
+  requestedFile,
+  visible,
+  onActivePath,
+  onDirtyChange,
   busy,
   onRefreshFiles,
   onSelectNode,
@@ -73,7 +76,10 @@ export function FilesWorkspace({
 }: {
   project: ResearchProject;
   files: WorkspaceFileEntry[];
-  requestedFilePath?: string;
+  requestedFile?: { path: string };
+  visible: boolean;
+  onActivePath: (path: string) => void;
+  onDirtyChange: (dirty: boolean) => void;
   busy: boolean;
   onRefreshFiles: () => Promise<void>;
   onSelectNode: (nodeId: string) => void;
@@ -117,19 +123,31 @@ export function FilesWorkspace({
   };
 
   useEffect(() => {
-    if (requestedFilePath) {
-      void openFile(requestedFilePath).catch(() => {});
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [requestedFilePath, project.projectId]);
+    onActivePath(activePath);
+  }, [activePath, onActivePath]);
 
   useEffect(() => {
-    if (!activePath && flat.length > 0 && tabs.length === 0) {
-      const preferred = flat.find((f) => f.path === "notes/lab-notebook.md") || flat.find((f) => f.path.endsWith(".md")) || flat[0];
-      if (preferred) void openFile(preferred.path).catch(() => {});
+    if (requestedFile) void openFile(requestedFile.path).catch(err => setStatusMsg(String(err)));
+  }, [requestedFile]);
+
+  useEffect(() => {
+    if (visible && !requestedFile && !activePath && flat.length && !tabs.length) {
+      const preferred = flat.find(f => f.path === "notes/lab-notebook.md") || flat.find(f => f.path.endsWith(".md")) || flat[0];
+      void openFile(preferred.path).catch(err => setStatusMsg(String(err)));
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [flat, project.projectId]);
+  }, [visible, flat]);
+
+  const dirty = tabs.some(t => t.dirty);
+  useEffect(() => {
+    onDirtyChange(dirty);
+    if (!dirty) return;
+    function warn(event: BeforeUnloadEvent) {
+      event.preventDefault();
+      event.returnValue = true;
+    }
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty, onDirtyChange]);
 
   const activeTab = tabs.find((t) => t.path === activePath);
 
@@ -144,18 +162,37 @@ export function FilesWorkspace({
       });
       const payload = await res.json();
       if (!res.ok) throw new Error(payload.error || "Save failed");
-      setTabs((prev) => prev.map((t) => (t.path === tab.path ? { ...t, dirty: false, sha256: payload.written.sha256 } : t)));
+      setTabs((prev) => prev.map((t) => (t.path === tab.path ? { ...t, dirty: t.content !== tab.content, sha256: payload.written.sha256 } : t)));
       setStatusMsg(`Saved ${tab.path} (${payload.written.size} B)`);
       await onRefreshFiles();
+    } catch (cause) {
+      setStatusMsg(cause instanceof Error ? cause.message : "Unable to save");
     } finally {
       setSaving(false);
     }
   };
 
+  useEffect(() => {
+    if (!visible || !activeTab?.isText) return;
+    function save(e: KeyboardEvent) {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s" && !document.querySelector("dialog[open]")) {
+        e.preventDefault();
+        if (!saving && activeTab?.dirty) void saveTab(activeTab);
+      }
+    }
+    window.addEventListener("keydown", save);
+    return () => window.removeEventListener("keydown", save);
+  }, [visible, activeTab, saving]);
+
   const createNote = async () => {
     const clean = newNoteName.trim().replace(/^\/+/, "");
     if (!clean) return;
     const target = clean.includes("/") ? clean : `notes/${clean.endsWith(".md") ? clean : `${clean}.md`}`;
+    if (flat.some(file => file.path === target)) {
+      setStatusMsg("This note already exists.");
+      await openFile(target);
+      return;
+    }
     const starter = `# ${clean.replace(/\.md$/i, "").replace(/[-_]+/g, " ")}\n\n- Linked investigation: \`${project.title}\`\n\n$$E = mc^2$$\n`;
     await fetch("/api/files", {
       method: "POST",
@@ -193,6 +230,7 @@ export function FilesWorkspace({
   };
 
   const closeTab = (pathToClose: string) => {
+    if (tabs.find(t => t.path === pathToClose)?.dirty && !window.confirm("Discard unsaved changes in this tab?")) return;
     setTabs((prev) => {
       const next = prev.filter((t) => t.path !== pathToClose);
       if (activePath === pathToClose) setActivePath(next[0]?.path || "");
@@ -224,9 +262,8 @@ export function FilesWorkspace({
     <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
       <section className="ori-section-block">
         <SectionHeader
-          eyebrow="VS Code-Class Research Workbench"
           title="Files, Lab Notebooks & KaTeX Studio"
-          description="Organize Markdown+KaTeX notes, scripts, CSV datasets, figures, and PDFs inside real project folders—always bundled in RO-Crate ZIP exports."
+          description="Edit notes, code and datasets. Project files are included in your research bundle."
           actions={
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
               <select

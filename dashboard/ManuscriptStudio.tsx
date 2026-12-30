@@ -99,9 +99,8 @@ export function ManuscriptStudio({
     <div style={{ display: "flex", flexDirection: "column", gap: 22 }}>
       <section className="ori-section-block">
         <SectionHeader
-          eyebrow="Overleaf-Class Synthesis, CSL Citations & Provenance Linter"
           title="Manuscript & Human-Quality Prose Studio"
-          description="Compose in CodeMirror Markdown+LaTeX with live KaTeX preview, CSL bibliography formatting, claim-level citation checks, and venue LaTeX export."
+          description="Edit Markdown and LaTeX, preview citations and check which claims still need sources."
           actions={
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
               <button type="button" className="ori-btn ori-btn--primary ori-btn--sm" disabled={busy} onClick={() => onAction("draft")}>

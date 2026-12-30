@@ -5,7 +5,7 @@ import { chromium } from "playwright";
 import { deleteProject, executeResearchCommand } from "../plugins/research-engine/engine.mjs";
 
 const base = process.env.QA_BASE_URL || "http://127.0.0.1:3000";
-const root = process.cwd();
+const root = process.env.OPEN_RESEARCH_ROOT || process.cwd();
 const outDir = path.join(root, "workspace", "smoke");
 const errors = [];
 const checks = [];
@@ -112,10 +112,13 @@ try {
   ]) {
     const context = await browser.newContext({ viewport: { width: vp.width, height: vp.height }, reducedMotion: "reduce" });
     const page = await context.newPage();
+    const views = page.getByRole("navigation", { name: "Research views" });
     page.on("pageerror", (err) => errors.push(`${vp.name} pageerror: ${err.message}`));
     page.on("console", (msg) => { if (msg.type() === "error") errors.push(`${vp.name} console: ${msg.text()}`); });
 
+    const connected = page.waitForResponse(response => new URL(response.url()).pathname === "/api/events");
     await page.goto(base, { waitUntil: "domcontentloaded", timeout: 30000 });
+    await connected;
     await page.getByRole("heading", { name: /Adaptive Quantization/i }).first().waitFor({ timeout: 15000 });
     await assertNoOverflow(page, `${vp.name} research`);
 
@@ -136,7 +139,7 @@ try {
     }
 
     // Knowledge Graph view + 1-click contradiction map jump
-    await page.getByRole("button", { name: /Knowledge Graph/ }).click();
+    await views.getByRole("button", { name: /Knowledge Graph/ }).click();
     await page.locator(".react-flow").waitFor({ timeout: 15000 });
     if (vp.name === "desktop-1440") {
       await page.locator(".kfg-node--contradiction").first().click();
@@ -149,7 +152,7 @@ try {
     await assertNoOverflow(page, `${vp.name} graph`);
 
     // Validation & Testing Workspace
-    await page.getByRole("button", { name: /Validation/ }).click();
+    await views.getByRole("button", { name: /Validation/ }).click();
     await page.getByRole("heading", { name: /Universal Validation/i }).waitFor({ timeout: 10000 });
     if (vp.name === "desktop-1440") {
       await page.getByRole("button", { name: /Run Locally/i }).click();
@@ -165,7 +168,7 @@ try {
     await assertNoOverflow(page, `${vp.name} validation`);
 
     // Files & Notes Workbench (create/preview KaTeX note)
-    await page.getByRole("button", { name: /Files & Notes/ }).click();
+    await views.getByRole("button", { name: /Files & Notes/ }).click();
     await page.getByRole("heading", { name: /Files, Lab Notebooks & KaTeX Studio/i }).waitFor({ timeout: 10000 });
     if (vp.name === "desktop-1440") {
       await page.getByPlaceholder(/New note/i).fill("e2e-katex-check.md");
@@ -173,11 +176,23 @@ try {
       await page.locator(".ori-md-preview .katex").first().waitFor({ timeout: 10000 });
       await page.screenshot({ path: path.join(outDir, "qa-light-files.png"), fullPage: false });
       checks.push("Files & Notes workbench created note and rendered KaTeX equation");
+
+      const editor = page.locator(".cm-content").first();
+      await editor.click();
+      await page.keyboard.press("Control+End");
+      await page.keyboard.insertText(" QA draft marker");
+      await page.getByRole("button", { name: "Back", exact: true }).click();
+      await page.getByRole("heading", { name: /Universal Validation/i }).waitFor();
+      await page.getByRole("button", { name: "Forward", exact: true }).click();
+      assert.match(await editor.innerText(), /QA draft marker/);
+      await page.keyboard.press("Control+s");
+      await page.getByText(/Saved notes\/e2e-katex-check/).waitFor({ timeout: 8000 });
+      checks.push("Unsaved note survives view history and Ctrl+S saves it");
     }
     await assertNoOverflow(page, `${vp.name} files`);
 
     // Literature Library & Citation.js BibTeX import
-    await page.getByRole("button", { name: /Literature/ }).click();
+    await views.getByRole("button", { name: /Literature/ }).click();
     await page.getByRole("heading", { name: /Peer-Reviewed Literature/i }).waitFor({ timeout: 10000 });
     if (vp.name === "desktop-1440") {
       await page.getByRole("button", { name: /Import \.bib/i }).click();
@@ -196,11 +211,20 @@ try {
       await page.keyboard.press("Control+k");
       await page.getByPlaceholder(/Jump to files, nodes, or IDE commands/i).waitFor({ timeout: 10000 });
       await page.keyboard.press("Escape");
-      checks.push("Command Palette opened via Ctrl+K and closed via Escape");
+      await page.keyboard.press("Control+k");
+      await page.getByLabel("Search commands and workspace").fill("Toggle focus mode");
+      await page.keyboard.press("Enter");
+      await page.locator(".workbench.focus-mode").waitFor({ timeout: 5000 });
+      await page.keyboard.press("Escape");
+      const divider = page.getByRole("separator", { name: "Sidebar width" });
+      const oldWidth = Number(await divider.getAttribute("aria-valuenow"));
+      await divider.press("ArrowRight");
+      assert.equal(Number(await divider.getAttribute("aria-valuenow")), oldWidth + 12);
+      checks.push("Command palette, focus mode, Escape and keyboard pane resizing work");
     }
 
     // Manuscript Studio
-    await page.getByRole("button", { name: /Manuscript/ }).click();
+    await views.getByRole("button", { name: /Manuscript/ }).click();
     await page.getByRole("heading", { name: /Manuscript & Human-Quality Prose Studio/i }).waitFor({ timeout: 10000 });
     if (vp.name === "desktop-1440") {
       await page.getByRole("button", { name: /Draft Manuscript/i }).click();
@@ -210,7 +234,7 @@ try {
     await assertNoOverflow(page, `${vp.name} manuscript`);
 
     // Published & Export Studio (verify fresh export + ZIP download)
-    await page.getByRole("button", { name: /Published/ }).click();
+    await views.getByRole("button", { name: /Published/ }).click();
     await page.getByRole("heading", { name: /Publication & Export Studio/i }).waitFor({ timeout: 10000 });
     if (vp.name === "desktop-1440") {
       await page.getByRole("button", { name: /Export revision/i }).click();

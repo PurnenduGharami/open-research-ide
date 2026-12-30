@@ -89,9 +89,8 @@ export function TestingWorkspace({
     <div style={{ display: "flex", flexDirection: "column", gap: 28 }}>
       <section className="ori-section-block">
         <SectionHeader
-          eyebrow="Multi-Modal Validation"
           title="Universal Validation & Testing Workspace"
-          description="Select the validation path that fits your hypothesis: runnable code & Google Colab, human surveys, or real OpenAlex facilities & wet-labs."
+          description="Run code, design surveys or plan a lab protocol for your hypothesis."
         />
         <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
           <button type="button" className="ori-btn ori-btn--secondary" disabled={busy} onClick={() => onSynthesizeExperiment("computational")}>

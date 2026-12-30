@@ -164,9 +164,8 @@ export function LiteratureWorkspace({
     <div style={{ display: "flex", flexDirection: "column", gap: 22 }}>
       <section className="ori-section-block">
         <SectionHeader
-          eyebrow="Zotero-Class Source Library, PRISMA & PDF Reader"
           title="Peer-Reviewed Literature & Full-Text Screening"
-          description="Search OpenAlex, Semantic Scholar & arXiv directly (no AI required), import .bib/.ris/PDFs, track PRISMA screening status, snowball citations, and anchor quotes."
+          description="Search OpenAlex, Semantic Scholar and arXiv, or import references and PDFs for screening."
           actions={
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
               <button type="button" className="ori-btn ori-btn--secondary ori-btn--sm" onClick={() => setShowBibModal(true)}>

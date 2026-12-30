@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import type { FormEvent, ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import {
   AlertCircle,
   AlertTriangle,
@@ -10,9 +10,10 @@ import {
   Check,
   CheckCircle2,
   ClipboardCheck,
-  Clock,
+  ArrowLeft, ArrowRight, ChevronRight, ChevronsUpDown, Compass, Files, GitBranch, HardDrive,
+  History, ListChecks, LockKeyhole, Maximize, Minimize, PanelLeft, PanelsTopLeft, ScanSearch,
+  Share, Sparkles, SquarePen,
   Columns2,
-  Download,
   ExternalLink,
   FileText,
   FlaskConical,
@@ -27,7 +28,6 @@ import {
   PanelRight,
   Plus,
   Search,
-  Send,
   ShieldCheck,
   Square,
   Sun,
@@ -67,7 +67,10 @@ import { ManuscriptStudio } from "./ManuscriptStudio";
 import { CompetingHypothesesPanel, IdeationAndTasksPanel } from "./PlanningPanels";
 import { SetupModal } from "./SetupModal";
 import { TestingWorkspace } from "./TestingWorkspace";
-import { MonoMeta, SectionHeader, StatusBadge } from "./ui";
+import { EvidenceMap } from "./EvidenceMap";
+import { ResearchAssistant } from "./ResearchAssistant";
+import { PaneDivider } from "./PaneDivider";
+import { MonoMeta, StatusBadge } from "./ui";
 
 export interface DashboardProps {
   project: ResearchProject | null;
@@ -125,7 +128,7 @@ export interface DashboardProps {
   onExport: () => void;
   busy: boolean;
   error?: string;
-  graph?: ReactNode;
+  graph?: (inspect: (id: string) => void) => ReactNode;
   exportPanel?: ReactNode;
 }
 
@@ -171,7 +174,7 @@ export function ResearchDashboard(props: DashboardProps) {
     telemetry,
     streamingDelta,
     activeView,
-    onViewChange,
+    onViewChange: changeView,
     onGoHome,
     onSelectProject,
     onDeleteProject,
@@ -218,62 +221,151 @@ export function ResearchDashboard(props: DashboardProps) {
 
   const [sidebarVisible, setSidebarVisible] = useState(true);
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>("explorer");
-  const [inspectorVisible, setInspectorVisible] = useState(false);
+  const [explorerOpen, setExplorerOpen] = useState(true);
+  const [mobileSidebar, setMobileSidebar] = useState(false);
+  const [panel, setPanel] = useState<"assistant" | "inspector">("assistant");
+  const [panelOpen, setPanelOpen] = useState<boolean>();
+  const [leftWidth, setLeftWidth] = useState(236);
+  const [rightWidth, setRightWidth] = useState(338);
+  const [focusMode, setFocusMode] = useState(false);
   const [theme, setTheme] = useState<"light" | "dark">("light");
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteMode, setPaletteMode] = useState<"commands" | "search">("commands");
-  const [requestedFilePath, setRequestedFilePath] = useState<string | undefined>();
-  const [statsCsvPath, setStatsCsvPath] = useState<string | undefined>();
+  const [requestedFile, setRequestedFile] = useState<{ path: string }>();
+  const [dirtyFiles, setDirtyFiles] = useState(false);
+  const canLeave = () => !dirtyFiles || window.confirm("Discard unsaved file edits and leave this project?");
+  const [activePath, setActivePath] = useState("");
+  const [statsCsvPath, setStatsCsvPath] = useState<string>();
   const [researchSubTab, setResearchSubTab] = useState<"canvas" | "planning" | "matrix">("canvas");
-  const [followUp, setFollowUp] = useState("");
+  const [modifier, setModifier] = useState("Ctrl");
+  const [history, setHistory] = useState({ views: [activeView], index: 0 });
+  const isLanding = showHome || !project;
+  const showRight = !focusMode && (panelOpen ?? activeView === "research");
+  const showLeft = !focusMode && sidebarVisible;
+  const active = telemetry.status === "running" || telemetry.status === "connecting";
+  const selectedNode = project?.nodes.find((n) => n.id === selectedNodeId);
+  const totalFiles = countFlatFiles(files);
+  const diagnostics = computeProjectDiagnostics(project, files);
+  const problemCount = diagnostics.filter((d) => d.severity !== "info").length;
+  const canvas = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    if (/Mac|iPhone|iPad/.test(navigator.platform)) setModifier("⌘");
     try {
-      const saved = window.localStorage.getItem("ori-theme");
-      if (saved === "dark" || saved === "light") {
-        setTheme(saved);
-        document.documentElement.dataset.theme = saved;
-      }
-    } catch { /* ignore storage restrictions */ }
+      if (localStorage.getItem("ori-theme") === "dark") setTheme("dark");
+      const widths = JSON.parse(localStorage.getItem("ori-widths") || "null");
+      if (widths?.left >= 205 && widths.left <= 340) setLeftWidth(Number(widths.left));
+      if (widths?.right >= 292 && widths.right <= 480) setRightWidth(Number(widths.right));
+    } catch { /* Layout storage is optional. */ }
   }, []);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      try { localStorage.setItem("ori-widths", JSON.stringify({ left: leftWidth, right: rightWidth })); } catch {}
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [leftWidth, rightWidth]);
 
   const toggleTheme = () => {
     const next = theme === "light" ? "dark" : "light";
     setTheme(next);
     document.documentElement.dataset.theme = next;
-    try { window.localStorage.setItem("ori-theme", next); } catch { /* ignore */ }
+    try { localStorage.setItem("ori-theme", next); } catch {}
   };
 
   useEffect(() => {
-    if (selectedNodeId) setInspectorVisible(true);
-  }, [selectedNodeId]);
+    setHistory({ views: [activeView], index: 0 });
+    setPanelOpen(undefined);
+    setPanel("assistant");
+    setMobileSidebar(false);
+    setFocusMode(false);
+    setRequestedFile(undefined);
+    setDirtyFiles(false);
+    setActivePath("");
+    setStatsCsvPath(undefined);
+    setResearchSubTab("canvas");
+    setPaletteOpen(false);
+  }, [project?.projectId, isLanding]);
 
   useEffect(() => {
-    if (showHome || !project) return;
+    setHistory(prev => {
+      if (prev.views[prev.index] === activeView) return prev;
+      const views = [...prev.views.slice(0, prev.index + 1), activeView].slice(-50);
+      return { views, index: views.length - 1 };
+    });
+    canvas.current?.scrollTo(0, 0);
+  }, [activeView, researchSubTab, project?.projectId]);
+
+  const onViewChange = (view: ViewId) => {
+    setMobileSidebar(false);
+    setPanelOpen(undefined);
+    setPanel("assistant");
+    changeView(view);
+  };
+
+  const go = (step: number) => {
+    const index = history.index + step;
+    if (!history.views[index]) return;
+    setHistory({ ...history, index });
+    onViewChange(history.views[index]);
+  };
+
+  const toggleSidebar = () => {
+    setFocusMode(false);
+    if (matchMedia("(max-width: 820px)").matches) {
+      setMobileSidebar(v => !v);
+      setPanelOpen(false);
+    } else setSidebarVisible(v => !v);
+  };
+  const openPanel = (next: "assistant" | "inspector") => {
+    setFocusMode(false);
+    setMobileSidebar(false);
+    setPanel(next);
+    setPanelOpen(true);
+  };
+  const inspect = (id: string) => {
+    onSelectNode(id);
+    openPanel("inspector");
+  };
+  useEffect(() => {
+    if (selectedNodeId) openPanel("inspector");
+  }, [selectedNodeId]);
+
+  const toggleRight = () => {
+    const compact = matchMedia("(max-width: 1100px)").matches;
+    if (showRight && (!compact || panelOpen)) setPanelOpen(false);
+    else openPanel(panel);
+  };
+  const openPalette = (mode: "commands" | "search") => {
+    setPaletteMode(mode);
+    setPaletteOpen(true);
+  };
+
+  useEffect(() => {
+    if (isLanding) return;
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === "f") {
-        event.preventDefault();
-        setPaletteMode("search");
-        setPaletteOpen(true);
-      } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
-        event.preventDefault();
-        setPaletteMode("commands");
-        setPaletteOpen(true);
-      } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "b") {
-        event.preventDefault();
-        setSidebarVisible((v) => !v);
+      if (document.querySelector("dialog[open]")) return;
+      if (event.key === "Escape") {
+        if (focusMode) setFocusMode(false);
+        else if (mobileSidebar) setMobileSidebar(false);
+        else if (panelOpen && matchMedia("(max-width: 1100px)").matches) setPanelOpen(false);
+        return;
       }
+      if (!(event.ctrlKey || event.metaKey)) return;
+      const key = event.key.toLowerCase();
+      if (event.shiftKey && key === "f") openPalette("search");
+      else if (key === "k" || (event.shiftKey && key === "p")) openPalette("commands");
+      else if (key === "b") toggleSidebar();
+      else if (key === "l" && event.shiftKey) {
+        openPanel("assistant");
+        requestAnimationFrame(() => document.getElementById("ori-followup-input")?.focus());
+      } else if (event.code === "Period" && event.shiftKey) setFocusMode(v => !v);
+      else return;
+      event.preventDefault();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [showHome, project]);
-
-  const active = telemetry.status === "running" || telemetry.status === "connecting";
-  const selectedNode = project?.nodes.find((n) => n.id === selectedNodeId);
-  const isLanding = showHome || !project;
-  const totalFiles = countFlatFiles(files);
-  const diagnostics = computeProjectDiagnostics(project, files);
-  const problemCount = diagnostics.filter((d) => d.severity !== "info").length;
+  }, [isLanding, focusMode, mobileSidebar, panelOpen]);
 
   const counts: Record<ViewId, number> = {
     research: project?.uiBlocks.length ?? 0,
@@ -285,20 +377,19 @@ export function ResearchDashboard(props: DashboardProps) {
     published: project?.exports.length ?? 0,
   };
 
-  const handleFollowUp = (event: FormEvent) => {
-    event.preventDefault();
-    if (!followUp.trim() || busy || active) return;
-    onContinue(followUp.trim());
-    setFollowUp("");
-  };
-
   const handleOpenFile = (filePath: string) => {
-    setRequestedFilePath(filePath);
+    setRequestedFile({ path: filePath });
     onViewChange("workspace");
   };
 
   const handleCreateNote = async (notePath: string) => {
     if (!project) return;
+    const exists = (entries: WorkspaceFileEntry[]): boolean => entries.some(entry =>
+      entry.path === notePath || Boolean(entry.children && exists(entry.children)));
+    if (exists(files)) {
+      handleOpenFile(notePath);
+      return;
+    }
     await fetch("/api/files", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -331,8 +422,7 @@ export function ResearchDashboard(props: DashboardProps) {
   const handleSelectDiagnostic = (item: DiagnosticItem) => {
     onViewChange(item.targetView);
     if (item.nodeId) {
-      onSelectNode(item.nodeId);
-      setInspectorVisible(true);
+      inspect(item.nodeId);
     }
     if (item.filePath) {
       handleOpenFile(item.filePath);
@@ -341,219 +431,172 @@ export function ResearchDashboard(props: DashboardProps) {
 
   const hasTps = typeof telemetry.outputTokens === "number" && telemetry.outputTokens > 0 && typeof telemetry.outputTps === "number";
 
-  const workspaceClass = [
-    "ori-workspace",
-    sidebarVisible ? "ori-workspace--with-sidebar" : "",
-    inspectorVisible ? "" : "ori-workspace--no-inspector",
-  ].filter(Boolean).join(" ");
-
   const toggleRailTool = (tool: SidebarTab) => {
-    if (sidebarVisible && sidebarTab === tool) {
-      setSidebarVisible(false);
-    } else {
-      setSidebarTab(tool);
-      setSidebarVisible(true);
+    setFocusMode(false);
+    setSidebarVisible(true);
+    if (matchMedia("(max-width: 820px)").matches) {
+      setMobileSidebar(true);
+      setPanelOpen(false);
     }
+    setSidebarTab(tool);
+    setExplorerOpen(true);
   };
 
-  return (
-    <div className="ori-app">
-      <a className="ori-skip-link" href="#ori-main-content">Skip to main content</a>
+  const nav = (
+    <nav className="view-nav" aria-label="Research views">
+      {NAV_ITEMS.map(({ id, label, icon: Icon }) => (
+        <button key={id} className="nav-item" onClick={() => onViewChange(id)}
+          aria-label={`${label} (${counts[id]})`} aria-current={activeView === id ? "page" : undefined}
+          title={`${label} (${counts[id]})`}>
+          <Icon size={17} strokeWidth={1.8} />
+          <span>{label}</span>
+          {counts[id] > 0 && <small>{counts[id]}</small>}
+        </button>
+      ))}
+    </nav>
+  );
+  const switcher = projects.length > 0 && (
+    <label className="project-picker">
+      <FolderOpen size={16} />
+      <span>{isLanding ? "Saved projects" : project.title.replace(/ \(Sample Walkthrough\)$/, "")}</span>
+      <ChevronsUpDown size={14} />
+      <select aria-label="Switch research project" value={isLanding ? "" : project.projectId}
+        onChange={e => { if (e.target.value && canLeave()) onSelectProject(e.target.value); }}>
+        <option value="" disabled>Projects ({projects.length})</option>
+        {projects.map(p => <option key={p.projectId} value={p.projectId}>{p.title} · r{p.revision}</option>)}
+      </select>
+    </label>
+  );
 
-      {/* Clean 46px Precision Titlebar — Zero top tabs, zero collisions */}
+  return (
+    <div className={["ori-app", isLanding ? "home" : "workbench", !showLeft && "compact-left",
+      !showRight && "compact-right", mobileSidebar && "left-open", panelOpen && showRight && "right-open",
+      focusMode && "focus-mode"].filter(Boolean).join(" ")}
+      style={{ "--sidebar-width": leftWidth + "px", "--panel-width": rightWidth + "px" } as CSSProperties}>
+      <a className="ori-skip-link" href="#ori-main-content">Skip to main content</a>
       <header className="ori-topbar">
-        <div className="ori-topbar-left">
-          <button type="button" className="ori-brand-btn" onClick={onGoHome}>
-            <span className="ori-brand-mark" aria-hidden="true"><Microscope size={13} /></span>
+        <div className="brand-zone">
+          <button type="button" className="ori-brand-btn" onClick={() => { if (canLeave()) onGoHome(); }} title="Open Research home">
+            <img width={28} height={28} src="/icon.svg" alt="" />
             <span>Open Research</span>
           </button>
-          {projects.length > 0 ? (
-            <>
-              <span className="ori-topbar-slash" aria-hidden="true">/</span>
-              <select
-                aria-label="Switch research project"
-                className="ori-project-select"
-                value={!isLanding && project ? project.projectId : ""}
-                onChange={(e) => { if (e.target.value) onSelectProject(e.target.value); }}
-              >
-                <option value="" disabled>Projects ({projects.length})</option>
-                {projects.map((p) => (
-                  <option key={p.projectId} value={p.projectId}>{p.title.slice(0, 48)}</option>
-                ))}
-              </select>
-            </>
-          ) : null}
-          <button type="button" className="ori-rail-mini-btn" onClick={onGoHome} aria-label="New research" title="New investigation / home">
-            <Plus size={14} aria-hidden="true" />
-          </button>
-        </div>
-
-        <div className="ori-topbar-center">
-          {!isLanding && project ? (
-            <button
-              type="button"
-              className="ori-cmd-trigger"
-              onClick={() => {
-                setPaletteMode("commands");
-                setPaletteOpen(true);
-              }}
-              aria-label="Open command palette (Ctrl+K)"
-            >
-              <Search size={13} aria-hidden="true" />
-              <span>Search papers, files, commands…</span>
-              <kbd>⌘K</kbd>
+          {!isLanding && (
+            <button className="ori-rail-mini-btn" title={`Toggle sidebar (${modifier}+B)`} aria-label="Toggle sidebar" onClick={toggleSidebar}>
+              <PanelLeft size={17} />
             </button>
-          ) : null}
+          )}
         </div>
-
+        {!isLanding && (
+          <div className="history-nav">
+            <button className="ori-rail-mini-btn" aria-label="Back" title="Previous view" disabled={history.index === 0} onClick={() => go(-1)}><ArrowLeft size={16} /></button>
+            <button className="ori-rail-mini-btn" aria-label="Forward" title="Next view" disabled={history.index >= history.views.length - 1} onClick={() => go(1)}><ArrowRight size={16} /></button>
+          </div>
+        )}
+        <div className="title-center">
+          {isLanding ? switcher : (
+            <button type="button" className="ori-cmd-trigger" onClick={() => openPalette("commands")} aria-label="Open command palette (Ctrl+K)">
+              <Search size={15} />
+              <span>Search files, papers, commands…</span>
+              <kbd>{modifier} K</kbd>
+            </button>
+          )}
+        </div>
         <div className="ori-topbar-right">
-          {!isLanding && project && active ? (
+          {!isLanding && active && (
             <div className="ori-live-pill">
               <LoaderCircle size={12} className="ori-spin" />
               <span>{formatElapsed(telemetry.elapsedMs)}</span>
-              {hasTps ? <span>· {telemetry.outputTps!.toFixed(1)} tps</span> : null}
+              {hasTps && <span>· {telemetry.outputTps!.toFixed(1)} tps</span>}
               <button type="button" className="ori-pill-stop" onClick={onStop} disabled={busy} aria-label="Stop active run">
                 <Square size={10} />
               </button>
             </div>
-          ) : null}
-
-          {!isLanding && project ? (
-            <button
-              type="button"
-              className={`ori-btn ori-btn--ghost ori-btn--sm${inspectorVisible ? " ori-btn--tinted" : ""}`}
-              onClick={() => setInspectorVisible((v) => !v)}
-              aria-expanded={inspectorVisible}
-              aria-label="Toggle inspector"
-              title="Toggle Node Inspector"
-            >
-              <PanelRight size={14} />
-              <span className="ori-hide-mobile">Inspector</span>
-            </button>
-          ) : null}
-
-          <button
-            type="button"
-            className="ori-rail-mini-btn"
-            onClick={toggleTheme}
-            aria-label="Toggle color theme"
-            title={theme === "light" ? "Switch to Obsidian Dark theme" : "Switch to Precision Light theme"}
-          >
-            {theme === "light" ? <Moon size={14} aria-hidden="true" /> : <Sun size={14} aria-hidden="true" />}
+          )}
+          {!isLanding && <button className="ori-rail-mini-btn new-project" onClick={() => { if (canLeave()) onGoHome(); }} aria-label="New research" title="New research"><SquarePen size={17} /></button>}
+          <button className="ori-rail-mini-btn" onClick={toggleTheme} aria-label="Toggle color theme"
+            title={theme === "light" ? "Use dark theme" : "Use light theme"}>
+            {theme === "light" ? <Moon size={17} /> : <Sun size={17} />}
           </button>
-
           <SetupModal onPreflight={onPreflight} onSaveConfig={onSaveConfig} />
-
-          {!isLanding && project ? (
-            <button type="button" className="ori-btn ori-btn--primary ori-btn--sm" onClick={onExport} disabled={busy}>
-              <Download size={13} aria-hidden="true" />
-              <span>Export</span>
-            </button>
-          ) : null}
+          {!isLanding && (
+            <>
+              <span className="tool-divider" />
+              <button className="ori-rail-mini-btn panel-toggle" onClick={toggleRight} aria-label="Toggle assistant and inspector" title="Assistant and inspector">
+                <PanelRight size={17} />
+              </button>
+              <button className="ori-btn ori-btn--primary ori-btn--sm export-action" onClick={onExport} disabled={busy} aria-label="Export">
+                <Share size={15} /><span>Export</span>
+              </button>
+            </>
+          )}
         </div>
       </header>
 
       {isLanding ? (
-        <LandingHome
-          projects={projects}
-          busy={busy}
-          error={error}
-          onStart={onStart}
-          onLoadSample={onLoadSample}
-          onCreateBlank={onCreateBlank}
-          onImportBundle={onImportBundle}
-          onSelectProject={onSelectProject}
-          onDeleteProject={onDeleteProject}
-        />
+        <LandingHome projects={projects} busy={busy} error={error} onStart={onStart}
+          onLoadSample={onLoadSample} onCreateBlank={onCreateBlank} onImportBundle={onImportBundle}
+          onSelectProject={onSelectProject} onDeleteProject={onDeleteProject} />
       ) : (
         <>
-          <div className={workspaceClass}>
-            {/* Unified Left Activity Rail (Single Source of Navigation Truth) */}
-            <nav className="ori-rail" aria-label="Research views">
-              <div className="ori-rail-group">
-                {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
-                  const isActive = activeView === id;
-                  return (
-                    <button
-                      key={id}
-                      type="button"
-                      className={`ori-rail-btn${isActive ? " ori-rail-btn--active" : ""}`}
-                      onClick={() => onViewChange(id)}
-                      aria-label={`${label} (${counts[id]})`}
-                      aria-current={isActive ? "page" : undefined}
-                      title={`${label} (${counts[id]})`}
-                    >
-                      <Icon size={17} strokeWidth={isActive ? 2 : 1.75} aria-hidden="true" />
-                      <span className="ori-rail-mobile-label">{label}</span>
-                    </button>
-                  );
-                })}
+          <div className="ori-workspace">
+            <button className="drawer-scrim" aria-label="Dismiss panel" onClick={() => { setMobileSidebar(false); setPanelOpen(false); }} />
+            <div className="left-pane">
+              <div className="nav-scroll">
+                {switcher}
+                <div className="nav-heading">
+                  <span>Workspace</span>
+                  <button className="ori-rail-mini-btn" title="New workspace" aria-label="Start an investigation" onClick={() => { if (canLeave()) onGoHome(); }}><Plus size={15} /></button>
+                </div>
+                {nav}
+                <WorkspaceSidebar key={project.projectId} project={project} files={files}
+                  activeFilePath={activePath} tab={sidebarTab}
+                  expandedPanel={explorerOpen}
+                  onClose={() => {
+                    if (sidebarTab !== "explorer") setSidebarTab("explorer");
+                    else setExplorerOpen(v => !v);
+                  }}
+                  onOpenFile={handleOpenFile}
+                  onCreateNote={(p) => void handleCreateNote(p)}
+                  onCreateFolder={(p) => void handleCreateFolder(p)}
+                  onDeleteFile={(p) => { if (window.confirm(`Delete ${p} from the workspace?`)) void handleDeleteFile(p); }}
+                  onSelectDiagnostic={handleSelectDiagnostic}
+                  onSelectNode={(nodeId, view) => { if (view) onViewChange(view); inspect(nodeId); }}
+                />
               </div>
-
-              <div className="ori-rail-bottom ori-hide-mobile">
-                <button
-                  type="button"
-                  className={`ori-rail-btn${sidebarVisible && sidebarTab === "explorer" ? " ori-rail-btn--tool-active" : ""}`}
-                  onClick={() => toggleRailTool("explorer")}
-                  aria-label="Workspace Files Explorer"
-                  title="Explorer (Ctrl+B)"
-                >
-                  <FolderTree size={16} aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  className={`ori-rail-btn${sidebarVisible && sidebarTab === "search" ? " ori-rail-btn--tool-active" : ""}`}
-                  onClick={() => toggleRailTool("search")}
-                  aria-label="Workspace Search"
-                  title="Search (Ctrl+Shift+F)"
-                >
-                  <Search size={16} aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  className={`ori-rail-btn${sidebarVisible && sidebarTab === "problems" ? " ori-rail-btn--tool-active" : ""}`}
-                  onClick={() => toggleRailTool("problems")}
-                  aria-label={`Problems (${problemCount})`}
-                  title={`Problems (${problemCount})`}
-                >
-                  <AlertTriangle size={16} aria-hidden="true" />
-                  {problemCount > 0 ? <span className="ori-rail-badge">{problemCount}</span> : null}
-                </button>
-                <button
-                  type="button"
-                  className={`ori-rail-btn${sidebarVisible && sidebarTab === "history" ? " ori-rail-btn--tool-active" : ""}`}
-                  onClick={() => toggleRailTool("history")}
-                  aria-label="Revision History"
-                  title="Revision History"
-                >
-                  <Clock size={16} aria-hidden="true" />
-                </button>
+              <div className="nav-tools">
+                {([["explorer", FolderTree, "Explorer"], ["search", Search, "Workspace Search"],
+                  ["problems", AlertTriangle, "Integrity problems"], ["history", History, "Revision History"]] as const).map(([id, Icon, label]) => (
+                  <button key={id} className="ori-rail-mini-btn" aria-pressed={sidebarTab === id && explorerOpen}
+                    onClick={() => toggleRailTool(id)} aria-label={label} title={label}><Icon size={17} /></button>
+                ))}
               </div>
-            </nav>
-
-            {sidebarVisible ? (
-              <WorkspaceSidebar
-                project={project}
-                files={files}
-                activeFilePath={requestedFilePath}
-                tab={sidebarTab}
-                onClose={() => setSidebarVisible(false)}
-                onOpenFile={handleOpenFile}
-                onCreateNote={(p) => void handleCreateNote(p)}
-                onCreateFolder={(p) => void handleCreateFolder(p)}
-                onDeleteFile={(p) => void handleDeleteFile(p)}
-                onSelectDiagnostic={handleSelectDiagnostic}
-                onSelectNode={(nodeId, view) => {
-                  onSelectNode(nodeId);
-                  setInspectorVisible(true);
-                  if (view) onViewChange(view);
-                }}
-              />
-            ) : null}
+              <PaneDivider side="left" width={leftWidth} onResize={setLeftWidth} />
+            </div>
 
             <main id="ori-main-content" className="ori-canvas" tabIndex={-1}>
-              <div className="ori-canvas-scroll">
-                <div className={`ori-canvas-body${activeView === "graph" || activeView === "workspace" || activeView === "manuscript" ? " ori-canvas-body--wide" : ""}`}>
+              <div className="mobile-nav">{nav}</div>
+              <div className="canvas-bar">
+                {activeView === "research" ? (
+                  <div className="doc-tabs" role="tablist" aria-label="Research view panels">
+                    {([["canvas", PanelsTopLeft, "Canvas", null],
+                      ["planning", ListChecks, "Ideation & Tasks", (project.ideas?.length ?? 0) + (project.tasks?.length ?? 0)],
+                      ["matrix", Lightbulb, "Hypotheses", project.nodes.filter(n => n.type === "hypothesis").length]] as const)
+                      .map(([id, Icon, label, count]) => (
+                        <button key={id} role="tab" aria-selected={researchSubTab === id} onClick={() => setResearchSubTab(id)}>
+                          <Icon size={15} />{label}{count !== null && <small>{count}</small>}
+                        </button>
+                      ))}
+                  </div>
+                ) : (
+                  <div className="breadcrumb"><span>{project.title}</span><ChevronRight size={13} />{NAV_ITEMS.find(v => v.id === activeView)?.label}</div>
+                )}
+                <button className="ori-rail-mini-btn focus-btn" title="Focus mode (Ctrl/⌘+Shift+.)" aria-label="Toggle focus mode"
+                  aria-pressed={focusMode} onClick={() => setFocusMode(v => !v)}>
+                  {focusMode ? <Minimize size={15} /> : <Maximize size={15} />}
+                </button>
+              </div>
+              <div className="ori-canvas-scroll" ref={canvas}>
+                <div key={project.projectId} className={`ori-canvas-body${["graph", "workspace", "manuscript"].includes(activeView) ? " ori-canvas-body--wide" : ""}`}>
                   {error ? (
                     <div className="ori-banner ori-banner--danger" role="alert">
                       <AlertCircle size={17} aria-hidden="true" />
@@ -561,8 +604,8 @@ export function ResearchDashboard(props: DashboardProps) {
                     </div>
                   ) : null}
 
-                  {(active || streamingDelta) ? (
-                    <section className="ori-live-stream" aria-live="polite">
+                  {(active || streamingDelta) && (!showRight || panel !== "assistant" || panelOpen === undefined) ? (
+                    <section className={`ori-live-stream${showRight && panel === "assistant" ? " stream-compact" : ""}`} aria-live="polite">
                       <div className="ori-live-stage">
                         {active ? <LoaderCircle size={15} className="ori-spin" /> : <CheckCircle2 size={15} />}
                         <span>{telemetry.stage || (active ? "Investigating peer-reviewed literature…" : "Latest stream output")}</span>
@@ -574,49 +617,11 @@ export function ResearchDashboard(props: DashboardProps) {
                   {activeView === "research" ? (
                     <>
                       <header className="ori-doc-header">
-                        <div className="ori-doc-header-top">
-                          <div>
-                            <h1 className="ori-doc-title">{project.title}</h1>
-                            <div className="ori-doc-meta">
-                              <MonoMeta>r{project.revision}</MonoMeta>
-                              <span aria-hidden="true">·</span>
-                              <span>{project.mode === "autonomous" ? "Autonomous" : "Guided"}</span>
-                              <span aria-hidden="true">·</span>
-                              <StatusBadge tone={project.status === "error" ? "danger" : project.status === "investigating" ? "accent" : "ok"}>
-                                {project.status}
-                              </StatusBadge>
-                            </div>
-                          </div>
-
-                          <div className="ori-segmented" role="tablist" aria-label="Research view panels">
-                            <button
-                              type="button"
-                              role="tab"
-                              aria-selected={researchSubTab === "canvas"}
-                              className={`ori-seg-btn${researchSubTab === "canvas" ? " ori-seg-btn--active" : ""}`}
-                              onClick={() => setResearchSubTab("canvas")}
-                            >
-                              Canvas
-                            </button>
-                            <button
-                              type="button"
-                              role="tab"
-                              aria-selected={researchSubTab === "planning"}
-                              className={`ori-seg-btn${researchSubTab === "planning" ? " ori-seg-btn--active" : ""}`}
-                              onClick={() => setResearchSubTab("planning")}
-                            >
-                              Ideation &amp; Tasks ({(project.ideas?.length ?? 0) + (project.tasks?.length ?? 0)})
-                            </button>
-                            <button
-                              type="button"
-                              role="tab"
-                              aria-selected={researchSubTab === "matrix"}
-                              className={`ori-seg-btn${researchSubTab === "matrix" ? " ori-seg-btn--active" : ""}`}
-                              onClick={() => setResearchSubTab("matrix")}
-                            >
-                              Hypotheses ({project.nodes.filter((n) => n.type === "hypothesis").length})
-                            </button>
-                          </div>
+                        <h1 className="ori-doc-title" title={project.title}>{project.title.replace(/ \(Sample Walkthrough\)$/, "")}</h1>
+                        <div className="ori-doc-meta">
+                          <span className={`project-state is-${project.status}`}><span className="status-light" />{project.status}</span>
+                          <span><Compass size={14} />{project.mode === "autonomous" ? "Autonomous" : "Guided"} research</span>
+                          {project.title.endsWith("(Sample Walkthrough)") && <span className="sample-tag">Sample walkthrough</span>}
                         </div>
                       </header>
 
@@ -624,12 +629,13 @@ export function ResearchDashboard(props: DashboardProps) {
                         <ResearchCanvasView
                           project={project}
                           busy={busy}
-                          onSelectNode={(id) => { onSelectNode(id); setInspectorVisible(true); }}
-                          onJumpToPassage={(paperId, quote) => { onJumpToPassage(paperId, quote); setInspectorVisible(true); }}
+                          onSelectNode={inspect}
+                          onJumpToPassage={(paperId, quote) => { onJumpToPassage(paperId, quote); openPanel("inspector"); }}
                           onEvidenceAction={onEvidenceAction}
                           onUpdateNode={onUpdateNode}
                           onTriggerReviewPanel={onTriggerReviewPanel}
-                          onGoToValidation={() => onViewChange("experiments")}
+                          onViewChange={onViewChange}
+                          onMatrix={() => setResearchSubTab("matrix")}
                         />
                       ) : researchSubTab === "planning" ? (
                         <IdeationAndTasksPanel project={project} busy={busy} onPlanningAction={onPlanningAction} />
@@ -638,26 +644,29 @@ export function ResearchDashboard(props: DashboardProps) {
                           project={project}
                           busy={busy}
                           onPlanningAction={onPlanningAction}
-                          onSelectNode={(id) => { onSelectNode(id); setInspectorVisible(true); }}
+                          onSelectNode={inspect}
                         />
                       )}
                     </>
                   ) : null}
 
-                  {activeView === "workspace" ? (
+                  <div hidden={activeView !== "workspace"}>
                     <FilesWorkspace
                       project={project}
                       files={files}
-                      requestedFilePath={requestedFilePath}
+                      visible={activeView === "workspace"}
+                      requestedFile={requestedFile}
+                      onActivePath={setActivePath}
+                      onDirtyChange={setDirtyFiles}
                       busy={busy}
                       onRefreshFiles={async () => { await onRefreshFiles(project.projectId); }}
-                      onSelectNode={(id) => { onSelectNode(id); setInspectorVisible(true); }}
+                      onSelectNode={inspect}
                       onOpenInStats={(csvPath) => {
                         setStatsCsvPath(csvPath);
                         onViewChange("experiments");
                       }}
                     />
-                  ) : null}
+                  </div>
 
                   {activeView === "literature" ? (
                     <>
@@ -665,7 +674,7 @@ export function ResearchDashboard(props: DashboardProps) {
                       <LiteratureWorkspace
                         project={project}
                         busy={busy}
-                        onSelectNode={(id) => { onSelectNode(id); setInspectorVisible(true); }}
+                        onSelectNode={inspect}
                         onAddPaperByDoi={onAddPaperByDoi}
                         onUpdateNode={onUpdateNode}
                         onAddManualEvidence={onAddManualEvidence}
@@ -685,7 +694,7 @@ export function ResearchDashboard(props: DashboardProps) {
                       files={files}
                       initialCsvPath={statsCsvPath}
                       busy={busy}
-                      onSelectNode={(id) => { onSelectNode(id); setInspectorVisible(true); }}
+                      onSelectNode={inspect}
                       onSynthesizeExperiment={(modality) => onSynthesizeExperiment(modality)}
                       onRunCode={onRunCode}
                       onDownloadValidation={onDownloadValidation}
@@ -696,14 +705,14 @@ export function ResearchDashboard(props: DashboardProps) {
                     />
                   ) : null}
 
-                  {activeView === "graph" ? graph : null}
+                  {activeView === "graph" ? graph?.(inspect) : null}
 
                   {activeView === "manuscript" ? (
                     <ManuscriptStudio
                       project={project}
                       busy={busy}
                       onAction={onManuscriptAction}
-                      onSelectNode={(id) => { onSelectNode(id); setInspectorVisible(true); }}
+                      onSelectNode={inspect}
                     />
                   ) : null}
 
@@ -711,106 +720,55 @@ export function ResearchDashboard(props: DashboardProps) {
                 </div>
               </div>
 
-              {/* Floating Linear-Style Follow-up Composer Pill */}
-              {activeView === "research" && researchSubTab === "canvas" ? (
-                <div className="ori-composer-dock">
-                  <form className="ori-composer-pill" onSubmit={handleFollowUp}>
-                    <div className="ori-composer-row">
-                      <label htmlFor="ori-followup-input" className="ori-visually-hidden">Follow-up question or pushback</label>
-                      <input
-                        id="ori-followup-input"
-                        className="ori-composer-clean-input"
-                        placeholder="Ask a follow-up, push back on a paper, or pivot the search..."
-                        value={followUp}
-                        onChange={(e) => setFollowUp(e.target.value)}
-                        disabled={busy || active}
-                      />
-                      <button type="submit" className="ori-btn ori-btn--primary ori-btn--sm" disabled={busy || active || followUp.trim().length < 3}>
-                        <Send size={13} /> Send
-                      </button>
-                    </div>
-                    <div className="ori-composer-shortcuts">
-                      <button type="button" className="ori-pill-action" disabled={busy || active} onClick={onTriggerReviewPanel}>
-                        <ShieldCheck size={12} /> Run Independent Review Panel
-                      </button>
-                      <button type="button" className="ori-pill-action" disabled={busy || active} onClick={() => onSynthesizeExperiment()}>
-                        <FlaskConical size={12} /> Design Validation Experiment
-                      </button>
-                      <button type="button" className="ori-pill-action" disabled={busy || active} onClick={() => onViewChange("manuscript")}>
-                        <FileText size={12} /> Draft Manuscript
-                      </button>
-                    </div>
-                  </form>
-                </div>
-              ) : null}
             </main>
-
-            {inspectorVisible ? (
-              <aside className="ori-inspector-rail" aria-label="Research node inspector">
-                <NodeInspectorPanel
-                  project={project}
-                  node={selectedNode}
-                  highlightedQuote={highlightedQuote}
-                  busy={busy}
-                  onClose={() => setInspectorVisible(false)}
-                  onSelectNode={onSelectNode}
-                  onJumpToPassage={onJumpToPassage}
-                  onEvidenceAction={onEvidenceAction}
-                  onAddManualEvidence={onAddManualEvidence}
-                  onUpdateNode={onUpdateNode}
-                  onDeleteNode={onDeleteNode}
-                />
-              </aside>
-            ) : null}
+            <aside className="right-pane" aria-label="Assistant and inspector">
+              <PaneDivider side="right" width={rightWidth} onResize={setRightWidth} />
+              <div className="panel-bar">
+                <div className="doc-tabs" role="tablist" aria-label="Tools">
+                  <button role="tab" aria-selected={panel === "assistant"} onClick={() => openPanel("assistant")}><Sparkles size={15} />Assistant</button>
+                  <button role="tab" aria-selected={panel === "inspector"} onClick={() => openPanel("inspector")}><ScanSearch size={15} />Inspector</button>
+                </div>
+                <button className="ori-rail-mini-btn" aria-label="Hide right panel" onClick={() => setPanelOpen(false)}><X size={15} /></button>
+              </div>
+              <ResearchAssistant project={project} key={project.projectId} visible={panel === "assistant" && showRight}
+                busy={busy} active={active} onViewChange={onViewChange} onTriggerReviewPanel={onTriggerReviewPanel}
+                onSynthesizeExperiment={onSynthesizeExperiment} onContinue={onContinue} telemetry={telemetry}
+                streamingDelta={streamingDelta} onStop={onStop} />
+              {panel === "inspector" && showRight && (
+                <aside className="ori-inspector-rail" aria-label="Research node inspector" key={selectedNodeId}>
+                  <NodeInspectorPanel project={project} node={selectedNode} highlightedQuote={highlightedQuote} busy={busy}
+                    onClose={() => setPanelOpen(false)} onSelectNode={onSelectNode} onJumpToPassage={onJumpToPassage}
+                    onEvidenceAction={onEvidenceAction} onAddManualEvidence={onAddManualEvidence}
+                    onUpdateNode={onUpdateNode} onDeleteNode={id => { if (window.confirm("Delete this research item?")) onDeleteNode(id); }}
+                  />
+                </aside>
+              )}
+            </aside>
           </div>
 
           <CommandPalette
-            open={paletteOpen}
-            initialMode={paletteMode}
-            project={project}
-            files={files}
-            onClose={() => setPaletteOpen(false)}
-            onSwitchView={onViewChange}
-            onOpenFile={handleOpenFile}
-            onSelectNode={(nodeId, view) => {
-              onSelectNode(nodeId);
-              setInspectorVisible(true);
-              if (view) onViewChange(view);
-            }}
-            onCreateNewNote={() => void handleCreateNote(`notes/note-${Date.now().toString().slice(-4)}.md`)}
-            onExport={onExport}
-            onToggleSidebar={() => setSidebarVisible((v) => !v)}
-            onTriggerReview={onTriggerReviewPanel}
+            open={paletteOpen} initialMode={paletteMode} project={project} files={files}
+            onClose={() => setPaletteOpen(false)} onSwitchView={onViewChange} onOpenFile={handleOpenFile}
+            onSelectNode={(id, view) => { if (view) onViewChange(view); inspect(id); }}
+            onCreateNewNote={() => void handleCreateNote(`notes/note-${Date.now()}.md`)}
+            onExport={onExport} onToggleSidebar={toggleSidebar} onTriggerReview={onTriggerReviewPanel}
+            onFocus={() => setFocusMode(v => !v)} onToggleTheme={toggleTheme}
+            onAssistant={() => openPanel("assistant")} onInspector={() => openPanel("inspector")}
           />
+          <footer className="ori-statusbar">
+            <div>
+              <span><span className={`status-light is-${project.status}`} />{project.status}</span>
+              <button onClick={() => toggleRailTool("history")}><GitBranch size={13} />Revision {project.revision}</button>
+              <button onClick={() => toggleRailTool("problems")}><AlertTriangle size={13} />{problemCount} {problemCount === 1 ? "problem" : "problems"}</button>
+              <span className="status-files"><Files size={13} />{totalFiles} files</span>
+            </div>
+            <div>
+              <button className="status-security" onClick={() => openPanel("inspector")} title="View evidence in the inspector"><ShieldCheck size={13} />SHA-256 anchoring</button>
+              <span className="status-local"><HardDrive size={13} />Local workspace</span>
+              <button className="status-assistant" onClick={() => openPanel("assistant")}><Sparkles size={14} />Assistant</button>
+            </div>
+          </footer>
         </>
-      )}
-
-      {!isLanding && project ? (
-        <div className="ori-statusbar" role="contentinfo">
-          <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-            <MonoMeta>Revision r{project.revision}</MonoMeta>
-            <button
-              type="button"
-              className="ori-text-link"
-              style={{ fontSize: 12 }}
-              onClick={() => {
-                setSidebarVisible(true);
-                setSidebarTab("problems");
-              }}
-            >
-              <AlertTriangle size={12} /> {problemCount} {problemCount === 1 ? "Problem" : "Problems"}
-            </button>
-            <MonoMeta>{totalFiles} workspace files</MonoMeta>
-          </div>
-          <MonoMeta>SHA-256 anchored · Citation.js · CodeMirror + KaTeX · RO-Crate 1.1</MonoMeta>
-        </div>
-      ) : (
-        <footer className="ori-footer">
-          <div className="ori-footer-inner">
-            <span>Open Research IDE · Open-source (MIT), local-first, Google Gemini &amp; Gemma scientific workspace.</span>
-            <MonoMeta>Exact abstract SHA-256 anchoring · Zero-memory review panel · RO-Crate 1.1 reproducible bundles</MonoMeta>
-          </div>
-        </footer>
       )}
     </div>
   );
@@ -830,47 +788,29 @@ function SourceBanner({ project }: { project: ResearchProject }) {
   );
 }
 
-function PaperTable({ papers, onSelectNode }: { papers: ResearchNode[]; onSelectNode: (id: string) => void }) {
-  if (!papers.length) return <p style={{ fontSize: 14, color: "var(--text-muted)" }}>No papers retrieved yet.</p>;
+function PaperList({ papers, onSelectNode }: { papers: ResearchNode[]; onSelectNode: (id: string) => void }) {
+  if (!papers.length) return <p>No papers retrieved yet.</p>;
   return (
-    <div className="ori-table-wrap">
-      <table className="ori-table">
-        <thead>
-          <tr><th>Publication</th><th>Year</th><th>Venue</th><th>DOI</th><th>Snapshot</th></tr>
-        </thead>
-        <tbody>
-          {papers.map((paper) => (
-            <tr key={paper.id}>
-              <td>
-                <button type="button" className="ori-text-link" style={{ fontWeight: 600 }} onClick={() => onSelectNode(paper.id)}>
-                  {paper.title}
-                </button>
-                {Array.isArray(paper.data.authors) && paper.data.authors.length ? (
-                  <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 2 }}>{paper.data.authors.slice(0, 3).join(", ")}</div>
-                ) : null}
-              </td>
-              <td><MonoMeta>{paper.data.year ?? "—"}</MonoMeta></td>
-              <td style={{ color: "var(--text-secondary)" }}>{paper.data.venue || "—"}</td>
-              <td>
-                {paper.data.doi ? (
-                  <a href={`https://doi.org/${paper.data.doi}`} target="_blank" rel="noreferrer" className="ori-text-link" style={{ fontSize: 12, fontFamily: "var(--font-mono)" }}>
-                    {paper.data.doi} <ExternalLink size={11} />
-                  </a>
-                ) : "—"}
-              </td>
-              <td><StatusBadge tone={paper.data.abstract ? "accent" : "neutral"}>{paper.data.abstract ? "Immutable" : "Unavailable"}</StatusBadge></td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+    <ul className="paper-list">
+      {papers.map(({ id, title, data }) => (
+        <li key={id}>
+          <button className="paper-button" onClick={() => onSelectNode(id)}>
+            <span className="paper-icon"><FileText size={19} /></span>
+            <span className="paper-copy">
+              <strong>{title}</strong>
+              <span>{[data.authors?.slice(0, 3).join(", "), data.venue?.replace(/ \(Illustrative Sample\)$/, ""), data.year].filter(Boolean).join(" · ")}</span>
+            </span>
+            <span className="snapshot" title={data.abstract ? "Immutable abstract snapshot" : "Abstract unavailable"}>
+              {data.abstract ? <LockKeyhole size={13} /> : <AlertCircle size={13} />}
+              <span>{data.abstract ? "Immutable" : "Unavailable"}</span>
+            </span>
+            <ChevronRight size={15} />
+          </button>
+          {data.doi && <a href={`https://doi.org/${data.doi}`} target="_blank" rel="noreferrer">{data.doi} <ExternalLink size={11} /></a>}
+        </li>
+      ))}
+    </ul>
   );
-}
-
-function formatUtcTime(value: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return `${new Intl.DateTimeFormat("en-US", { hour: "2-digit", minute: "2-digit", timeZone: "UTC" }).format(date)} UTC`;
 }
 
 function HighlightedSnippet({ abstract, quote }: { abstract?: string; quote?: string }) {
@@ -903,7 +843,8 @@ function ResearchCanvasView({
   onEvidenceAction,
   onUpdateNode,
   onTriggerReviewPanel,
-  onGoToValidation,
+  onViewChange,
+  onMatrix,
 }: {
   project: ResearchProject;
   busy: boolean;
@@ -912,7 +853,8 @@ function ResearchCanvasView({
   onEvidenceAction: (id: string, action: "confirm" | "unconfirm" | "reject") => void;
   onUpdateNode: (nodeId: string, patch: { title?: string; data?: Record<string, unknown> }) => void;
   onTriggerReviewPanel: () => void;
-  onGoToValidation: () => void;
+  onViewChange: (view: ViewId) => void;
+  onMatrix: () => void;
 }) {
   const papers = project.nodes.filter((n) => n.type === "paper");
   const evidence = project.nodes.filter((n) => n.type === "evidence");
@@ -924,53 +866,48 @@ function ResearchCanvasView({
   const nodeMap = new Map(project.nodes.map((n) => [n.id, n]));
 
   const steps = [
-    { label: "Literature", complete: papers.length > 0, detail: `${papers.length} papers` },
-    { label: "Hypotheses", complete: hypotheses.length > 0, detail: `${hypotheses.length} committed` },
-    { label: "Review Panel", complete: reviews.length >= 3, detail: `${reviews.length} reviews` },
-    { label: "Validation", complete: experiments.length > 0, detail: results.length ? `${results.length} results` : `${experiments.length} plans` },
-    { label: "Manuscript", complete: Boolean(project.manuscript), detail: project.exports.length ? "Exported" : "Draft ready" },
+    { label: "Literature", complete: papers.length > 0, detail: `${papers.length} papers`, open: () => onViewChange("literature") },
+    { label: "Hypotheses", complete: hypotheses.length > 0, detail: `${hypotheses.length} committed`, open: onMatrix },
+    { label: "Review", complete: reviews.length >= 3, detail: `${reviews.length} reviews`, open: () => {
+      const section = document.querySelector(".block-review");
+      if (section) section.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+      else if (reviews[0]) onSelectNode(reviews[0].id);
+      else onMatrix();
+    } },
+    { label: "Validation", complete: experiments.length > 0, detail: results.length ? `${results.length} results` : `${experiments.length} plans`, open: () => onViewChange("experiments") },
+    { label: "Manuscript", complete: Boolean(project.manuscript), detail: project.exports.length ? "Exported" : project.manuscript ? "Draft ready" : "No draft", open: () => onViewChange("manuscript") },
   ];
+  const blockIcons = { literature: BookOpen, analysis: Lightbulb, review: ShieldCheck, experiment: FlaskConical, result: ClipboardCheck };
 
   return (
     <>
-      <section className="ori-stage-inline" aria-label="Investigation stages">
-        {steps.map((step) => (
-          <div key={step.label} className={`ori-stage-pill${step.complete ? " ori-stage-pill--complete" : ""}`}>
-            <span className="ori-stage-dot">{step.complete ? <Check size={10} /> : null}</span>
-            <strong>{step.label}</strong>
-            <MonoMeta>{step.detail}</MonoMeta>
-          </div>
+      <section className="stages" aria-label="Investigation stages">
+        {steps.map((step, i) => (
+          <button key={step.label} title={step.label + " · " + step.detail} onClick={step.open}
+            aria-label={`Stage ${i + 1}, ${step.label.toLowerCase()}, ${step.detail}`} className={step.complete ? "complete" : ""}>
+            <span>{step.complete ? <Check size={11} strokeWidth={3} /> : i + 1}</span>
+            {step.label}
+          </button>
         ))}
       </section>
-
       <SourceBanner project={project} />
-
-      {project.messages?.length ? (
-        <section className="ori-conversation" aria-label="Research dialogue">
-          {project.messages.map((msg) => (
-            <article key={msg.id} className={`ori-msg${msg.role === "user" ? " ori-msg--user" : ""}`}>
-              <div className="ori-msg-meta">
-                <span>{msg.role === "user" ? "Researcher" : "Research Orchestrator"}</span>
-                <MonoMeta>{msg.stage || msg.role} · {formatUtcTime(msg.createdAt)}</MonoMeta>
-              </div>
-              <div className="ori-msg-body">{msg.content}</div>
-            </article>
-          ))}
-        </section>
-      ) : null}
+      <EvidenceMap project={project} onSelectNode={onSelectNode} onExpand={() => onViewChange("graph")} onFindPapers={() => onViewChange("literature")} />
 
       {project.uiBlocks.map((block) => {
         const nodes = block.nodeIds.map((id) => nodeMap.get(id)).filter((n): n is ResearchNode => Boolean(n));
         if (!nodes.length) return null;
+        const Icon = blockIcons[block.kind];
         return (
-          <section key={block.id} className="ori-section-block">
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
-              <h2>{block.title}</h2>
-              <StatusBadge tone="neutral">{block.kind}</StatusBadge>
+          <section key={block.id} className={`ori-section-block project-block block-${block.kind}`}>
+            <div className="block-heading">
+              <Icon size={17} />
+              <h2 title={block.title}>{block.title.replace(/ \(Illustrative Sample\)$/, "")}</h2>
+              <small>{nodes.length}</small>
+              {block.kind === "literature" && <button onClick={() => onViewChange("literature")}>Open library <ArrowUpRight size={14} /></button>}
             </div>
 
             {block.kind === "literature" ? (
-              <PaperTable papers={nodes.filter((n) => n.type === "paper")} onSelectNode={onSelectNode} />
+              <PaperList papers={nodes.filter((n) => n.type === "paper")} onSelectNode={onSelectNode} />
             ) : null}
 
             {block.kind === "analysis" ? (
@@ -1151,7 +1088,7 @@ function ResearchCanvasView({
                   <div key={exp.id} className="ori-panel">
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
                       <button type="button" className="ori-text-link" style={{ fontWeight: 600, fontSize: 16 }} onClick={() => onSelectNode(exp.id)}>{exp.title}</button>
-                      <button type="button" className="ori-btn ori-btn--primary ori-btn--sm" onClick={onGoToValidation}>
+                      <button type="button" className="ori-btn ori-btn--primary ori-btn--sm" onClick={() => onViewChange("experiments")}>
                         Open Validation Workspace
                       </button>
                     </div>

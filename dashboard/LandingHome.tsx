@@ -6,13 +6,11 @@ import {
   ArrowDown,
   ArrowRight,
   ArrowUpRight,
-  BookOpen,
   FilePlus2,
   FlaskConical,
   FolderOpen,
   LoaderCircle,
   Search,
-  ShieldCheck,
   Trash2,
   Upload,
 } from "lucide-react";
@@ -59,6 +57,7 @@ export function LandingHome({
   useEffect(() => {
     let cancelled = false;
     setLoadingPapers(true);
+    setPapers([]);
     setFeedError(undefined);
     fetch(`/api/papers/recent?topic=${encodeURIComponent(topic)}&limit=6`, { cache: "no-store" })
       .then((res) => res.json())
@@ -103,21 +102,14 @@ export function LandingHome({
 
   return (
     <main id="ori-main-content" className="ori-discovery-page">
-      {/* 1. Editorial Hero + Central Research Input + Compact Mode Cards */}
       <section className="ori-hero-section">
         <div className="ori-hero-inner">
+          <img src="/icon.svg" className="hero-logo" width={52} height={52} alt="" />
           <h1 className="ori-hero-title">What are you curious about?</h1>
           <p className="ori-hero-subtitle">
-            Investigate any question from peer-reviewed literature through independent critique and real-world validation.
+            Find papers, compare evidence and test a hypothesis in one workspace.
           </p>
 
-          <ul className="ori-capabilities" aria-label="Core capabilities">
-            <li><BookOpen size={14} aria-hidden="true" /> <span>Literature discovery</span></li>
-            <li aria-hidden="true" className="ori-cap-sep" />
-            <li><ShieldCheck size={14} aria-hidden="true" /> <span>Evidence analysis</span></li>
-            <li aria-hidden="true" className="ori-cap-sep" />
-            <li><FlaskConical size={14} aria-hidden="true" /> <span>Real-world validation</span></li>
-          </ul>
 
           <form className="ori-hero-form" onSubmit={handleSubmit}>
             <div className="ori-research-composer">
@@ -130,7 +122,7 @@ export function LandingHome({
                   value={curiosity}
                   onChange={(e) => setCuriosity(e.target.value)}
                   onKeyDown={handleKeyDown}
-                  placeholder="Ask a scientific question, hypothesis, or mechanism to investigate (e.g., Why aren't sodium-ion cathodes replacing LFP in grid storage yet?)"
+                  placeholder="Ask a question or describe a hypothesis to investigate…"
                   minLength={10}
                   maxLength={4000}
                   required
@@ -141,7 +133,7 @@ export function LandingHome({
                 <span className="ori-composer-hint">
                   {trimmedLen > 0 && trimmedLen < 10
                     ? `${10 - trimmedLen} more characters to start`
-                    : "Grounded in OpenAlex, Semantic Scholar & arXiv · Press Enter to begin"}
+                    : "OpenAlex, Semantic Scholar & arXiv"}
                 </span>
                 <button
                   type="submit"
@@ -166,7 +158,7 @@ export function LandingHome({
                 <span className="ori-mode-radio" aria-hidden="true" />
                 <span className="ori-mode-copy">
                   <strong>Guided Research</strong>
-                  <span>The user controls the investigation and reviews individual stages.</span>
+                  <span>Review each stage before moving on.</span>
                 </span>
               </button>
 
@@ -180,7 +172,7 @@ export function LandingHome({
                 <span className="ori-mode-radio" aria-hidden="true" />
                 <span className="ori-mode-copy">
                   <strong>Autonomous Investigation</strong>
-                  <span>Agents independently investigate, review literature and prepare validation plans.</span>
+                  <span>Let agents research and plan the tests.</span>
                 </span>
               </button>
             </div>
@@ -195,11 +187,11 @@ export function LandingHome({
               <button
                 type="button"
                 className="ori-btn ori-btn--secondary ori-btn--sm"
-                onClick={onLoadSample}
+                title="No API key needed" onClick={onLoadSample}
                 disabled={busy}
               >
                 <FlaskConical size={14} aria-hidden="true" />
-                <span>Explore Sample Investigation (No API key needed)</span>
+                <span>Explore sample investigation</span>
               </button>
               <button
                 type="button"
@@ -212,7 +204,7 @@ export function LandingHome({
               </button>
               <label className="ori-btn ori-btn--ghost ori-btn--sm" style={{ cursor: "pointer" }}>
                 <Upload size={14} aria-hidden="true" />
-                <span>Import Research Bundle (.zip / .json)</span>
+                <span>Import research bundle</span>
                 <input
                   type="file"
                   accept=".zip,.json,application/zip,application/json"
@@ -229,7 +221,7 @@ export function LandingHome({
         </div>
 
         <a href="#recent-literature" className="ori-scroll-cue">
-          <span>Explore recent peer-reviewed literature</span>
+          <span>Browse recent papers</span>
           <ArrowDown size={14} aria-hidden="true" />
         </a>
       </section>
@@ -264,9 +256,9 @@ export function LandingHome({
               <LoaderCircle size={16} className="ori-spin" />
               <span>Retrieving recent peer-reviewed publications…</span>
             </div>
-          ) : feedError && papers.length === 0 ? (
+          ) : papers.length === 0 ? (
             <div className="ori-banner ori-banner--warn">
-              <span>Live paper feed temporarily unavailable ({feedError}). You can still submit any question above.</span>
+              <span>{feedError || "No recent papers are available for this topic."} You can still start a project above.</span>
             </div>
           ) : (
             <ul className="ori-paper-feed">
@@ -360,7 +352,7 @@ export function LandingHome({
                       type="button"
                       className="ori-icon-btn"
                       aria-label={`Delete ${item.title}`}
-                      onClick={() => onDeleteProject(item.projectId)}
+                      onClick={() => { if (window.confirm(`Delete ${item.title} and its workspace?`)) onDeleteProject(item.projectId); }}
                     >
                       <Trash2 size={14} aria-hidden="true" />
                     </button>

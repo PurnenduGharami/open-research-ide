@@ -79,7 +79,7 @@ npm run setup
 npm run dev
 ```
 
-Open **http://127.0.0.1:3000** and click **Setup** in the top bar to paste your `GEMINI_API_KEY`, configure **Vertex AI** or **Local Gemma 3**, or add optional `OPENALEX_MAILTO` / `SEMANTIC_SCHOLAR_API_KEY` credentials.
+Open **http://127.0.0.1:3000** and click the **Setup** gear in the top bar to paste your `GEMINI_API_KEY`, configure **Vertex AI** or **Local Gemma 3**, or add optional `OPENALEX_MAILTO` / `SEMANTIC_SCHOLAR_API_KEY` credentials.
 
 ### 2. Deploy to Firebase App Hosting
 ```bash
@@ -102,6 +102,21 @@ See [`.agents/skills/deploy-google-cloud/SKILL.md`](./.agents/skills/deploy-goog
 
 ---
 
+## Workspace controls
+
+Drag a pane divider to resize it or double-click to restore the default width. The IDE remembers pane widths and the color theme on this device. Select a marker on the canvas to inspect its sources or open the full knowledge graph. Use the **+** button in the assistant to reference a project item in your next message.
+
+| Action | Windows and Linux | macOS |
+| --- | --- | --- |
+| Open commands and files | Ctrl+K | ⌘K |
+| Search project contents | Ctrl+Shift+F | ⌘Shift+F |
+| Toggle sidebar | Ctrl+B | ⌘B |
+| Focus the assistant | Ctrl+Shift+L | ⌘Shift+L |
+| Toggle focus mode | Ctrl+Shift+. | ⌘Shift+. |
+| Save the active text file | Ctrl+S | ⌘S |
+
+Open file tabs retain unsaved edits when switching views in the same project. Save edits before leaving the project or closing the browser.
+
 ## Daily Commands
 
 ```bash
@@ -118,7 +133,7 @@ npm run test:fixture-ui # Desktop/mobile Playwright QA (server must be running)
 
 ## Architecture & Trust Boundaries
 
-- **Browser (`app/`, `dashboard/`, `components/`):** Same-origin HTTP & SSE only. Editorial scientific workspace palette (`#fcfcfb` warm paper canvas, `#111315` ink, `#1e4fc2` cobalt accent) with `Instrument Serif`, `Inter`, and `IBM Plex Mono` (`app/globals.css`, `app/layout.tsx`).
+- **Browser (`app/`, `dashboard/`, `components/`):** Same-origin HTTP & SSE only. Responsive workbench with light and dark themes, locally bundled Inter and system monospace fonts (`app/globals.css`, `dashboard/workbench.css`).
 - **Next.js Server (`app/api/`, `src/`):** Direct Standalone Runtime (`src/harnesses/harness-adapter.mjs`), native Google Gemini / Vertex AI / Local Gemma provider (`src/providers/model-provider.mjs`), server-only secrets (`workspace/runtime-config.json`, `0600`), and proxy-aware same-origin enforcement (`src/server-utils.ts`).
 - **Canonical Engine (`plugins/research-engine/engine.mjs`):** Sole writer for multi-project storage under `workspace/projects/<projectId>/project.json` + `index.json` with per-project write queues, `baseRevision` optimistic locking, idempotent `commandIds`, `.bak` backups, atomic temp-file renames, and startup recovery for interrupted runs.
 
