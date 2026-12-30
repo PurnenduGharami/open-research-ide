@@ -13,7 +13,9 @@
 
 <br />
 
+<img src="./docs/demo.gif" alt="Open Research IDE demo: ask a question, explore grounded evidence, toggle dark mode" width="900" />
 
+<sub>5-second tour · full launch video below</sub>
 
 https://github.com/user-attachments/assets/40d6cc28-3740-40a0-91f8-fd50fc44c3e9
 
